@@ -52,6 +52,9 @@ module TypePerInst =
       | RelOp (_, _, left, right) ->
         let accNew = collect acc left
         collect accNew right
+      | RoundCtrl (mode, _, body) ->
+        let accNew = collect acc mode
+        collect accNew body
       | Ite (condition, _, trueExpr, falseExpr) ->
         let accCond = collect acc condition
         let accTrue = collect accCond trueExpr

@@ -42,12 +42,10 @@ let private constantValueFrom handle (ssaCFG: SSACFG) =
     :> IDataFlowComputable<
       SSAVarPoint,
       ConstantDomain.Lattice,
-      State<ConstantDomain.Lattice>,
       SSABasicBlock
      >
 
-  let provider =
-    dfa.Compute ssaCFG :> IAbsValProvider<SSAVarPoint, ConstantDomain.Lattice>
+  let provider = dfa.Compute ssaCFG
 
   fun variable ->
     match provider.GetAbsValue (RegularSSAVar variable) with
@@ -122,7 +120,12 @@ let run (binaryPath: string) =
   let brew = BinaryBrew hdl
   let lifter = SSALifterFactory.Create hdl
   let promoter = SSAPromoterFactory.Create hdl
-  let builders = brew.Builders.Values |> Array.sortBy (fun b -> b.EntryPoint)
+  let builders =
+    brew.Builders.Values
+    |> Array.choose (function
+      | :? ICFGBuildable<DummyContext, DummyContext> as builder -> Some builder
+      | _ -> None)
+    |> Array.sortBy (fun builder -> builder.EntryPoint)
 
   (* Valid from B2R2 Function Recovery *)
   let validFunctions =

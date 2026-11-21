@@ -126,12 +126,10 @@ let private constantValueFrom handle (ssaCFG: SSACFG) =
     :> IDataFlowComputable<
       SSAVarPoint,
       ConstantDomain.Lattice,
-      State<ConstantDomain.Lattice>,
       SSABasicBlock
      >
 
-  let provider =
-    dfa.Compute ssaCFG :> IAbsValProvider<SSAVarPoint, ConstantDomain.Lattice>
+  let provider = dfa.Compute ssaCFG
 
   fun variable ->
     match provider.GetAbsValue (RegularSSAVar variable) with
@@ -198,13 +196,14 @@ let run binaryPath =
   let folder (lifted, missing, failures, sites) symbol =
     match brew.Builders.TryGetBuilder symbol.Address with
     | Error _ -> lifted, symbol :: missing, failures, sites
-    | Ok builder ->
+    | Ok (:? ICFGBuildable<DummyContext, DummyContext> as builder) ->
       try
         let newSites = collectJumpZeroSites hdl lifter promoter symbol builder
 
         lifted + 1, missing, failures, List.rev newSites @ sites
       with ex ->
         lifted, missing, (symbol, ex.Message) :: failures, sites
+    | Ok _ -> lifted, symbol :: missing, failures, sites
 
   let lifted, missing, failures, sites =
     symbols |> List.fold folder (0, [], [], [])

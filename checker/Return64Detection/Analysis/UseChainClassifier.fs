@@ -33,6 +33,8 @@ let rec private containsVariable variable expr =
   | BinOp (_, _, left, right)
   | RelOp (_, _, left, right) ->
     containsVariable variable left || containsVariable variable right
+  | RoundCtrl (mode, _, body) ->
+    containsVariable variable mode || containsVariable variable body
   | Ite (condition, _, trueExpr, falseExpr) ->
     containsVariable variable condition
     || containsVariable variable trueExpr
@@ -58,6 +60,8 @@ let rec private hasMemoryRole variable expr =
   | BinOp (_, _, left, right)
   | RelOp (_, _, left, right) ->
     hasMemoryRole variable left || hasMemoryRole variable right
+  | RoundCtrl (mode, _, body) ->
+    hasMemoryRole variable mode || hasMemoryRole variable body
   | Ite (condition, _, trueExpr, falseExpr) ->
     hasMemoryRole variable condition
     || hasMemoryRole variable trueExpr

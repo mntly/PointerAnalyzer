@@ -182,6 +182,10 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
       // result, Some typeId, stateDom.addValue typeId state
       result, Some typeId, state
 
+    | RoundCtrl (modeExpr, _, bodyExpr) ->
+      let _, _, state = this.Eval state modeExpr
+      this.Eval state bodyExpr
+
     | RelOp (op, _, leftExpr, rightExpr) ->
       let left, leftTypeId, state = this.Eval state leftExpr
       let right, rightTypeId, state = this.Eval state rightExpr

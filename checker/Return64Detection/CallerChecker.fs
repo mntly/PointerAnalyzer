@@ -44,6 +44,8 @@ let rec private variablesInExpr expr =
   | BinOp (_, _, left, right)
   | RelOp (_, _, left, right) ->
     Set.union (variablesInExpr left) (variablesInExpr right)
+  | RoundCtrl (mode, _, body) ->
+    Set.union (variablesInExpr mode) (variablesInExpr body)
   | Ite (condition, _, trueExpr, falseExpr) ->
     Set.unionMany
       [ variablesInExpr condition

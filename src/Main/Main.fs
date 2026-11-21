@@ -236,6 +236,7 @@ let private funcSSAStr targetFunctions =
       | Extract (expr, _, _) -> collect acc expr
       | BinOp (_, _, left, right)
       | RelOp (_, _, left, right) -> collect (collect acc left) right
+      | RoundCtrl (mode, _, body) -> collect (collect acc mode) body
       | Ite (condition, _, trueExpr, falseExpr) ->
         collect (collect (collect acc condition) trueExpr) falseExpr
 

@@ -66,12 +66,10 @@ module FunctionDFA =
       :> IDataFlowComputable<
         SSAVarPoint,
         ConstantDomain.Lattice,
-        State<ConstantDomain.Lattice>,
         SSABasicBlock
        >
 
-    let provider =
-      dfa.Compute ssaCFG :> IAbsValProvider<SSAVarPoint, ConstantDomain.Lattice>
+    let provider = dfa.Compute ssaCFG
 
     fun variable ->
       match provider.GetAbsValue (RegularSSAVar variable) with
@@ -90,6 +88,8 @@ module FunctionDFA =
       | BinOp (_, _, left, right)
       | RelOp (_, _, left, right) ->
         variablesInExpr left || variablesInExpr right
+      | RoundCtrl (mode, _, body) ->
+        variablesInExpr mode || variablesInExpr body
       | Ite (condition, _, trueExpr, falseExpr) ->
         variablesInExpr condition
         || variablesInExpr trueExpr
@@ -121,6 +121,8 @@ module FunctionDFA =
       | BinOp (_, _, left, right)
       | RelOp (_, _, left, right) ->
         pointerUseInExprInner left || pointerUseInExprInner right
+      | RoundCtrl (mode, _, body) ->
+        pointerUseInExprInner mode || pointerUseInExprInner body
       | Ite (condition, _, trueExpr, falseExpr) ->
         pointerUseInExprInner condition
         || pointerUseInExprInner trueExpr
