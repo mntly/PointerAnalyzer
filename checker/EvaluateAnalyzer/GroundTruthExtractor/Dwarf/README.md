@@ -88,3 +88,12 @@ Names from all usable objects are deduplicated, sorted, and written one per
 line. An object without usable DWARF produces a warning and contributes no
 names; other objects are still processed. The command fails when the final
 whitelist is empty.
+
+Scalar return types with DWARF encoding `DW_ATE_float` are emitted as
+`FloatingPoint`, preserving the distinction from integer `Value` returns even
+through typedef/const wrappers. Floating-point parameters remain `Value`.
+On ELF x86-32, the checker evaluates supported scalar floating-point returns
+against ST0's SSA components (`ST0A`, `ST0B`), with expected type `Value`.
+The converted slots describe the 8-byte and 2-byte register components, while
+`Size` retains the source type's size. Binary128 returns require a separate
+memory-return implementation and are currently converted to `Unknown`.

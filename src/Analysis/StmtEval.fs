@@ -450,8 +450,8 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
 
       | Phi (variable, sourceIds) ->
         [ { Target = Next
-            State = this.evalPhi variable sourceIds state } ]
-            // State = state } ]
+            // State = this.evalPhi variable sourceIds state } ]
+            State = state } ]
 
       | Jmp (IntraJmp label) ->
         [ { Target = LabelTarget (label, None)

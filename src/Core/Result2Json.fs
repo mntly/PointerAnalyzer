@@ -46,6 +46,9 @@ type AnalysisConfigJson =
     [<JsonPropertyName("ReturnSlotRegisters")>]
     ReturnSlotRegisters: string list
 
+    [<JsonPropertyName("FloatReturnSlotRegisters")>]
+    FloatReturnSlotRegisters: string list
+
     [<JsonPropertyName("FunctionApply")>]
     FunctionApply: bool }
 
@@ -60,6 +63,8 @@ module AnalysisConfigJson =
       WordSize = platform.WordSize
       ReturnSlotRegisters =
         platform.ReturnSlotRegisters |> List.map platform.RegisterName
+      FloatReturnSlotRegisters =
+        platform.FloatReturnSlotRegisters |> List.map platform.RegisterName
       FunctionApply = functionApply }
 
   let toJsonString config =
@@ -97,7 +102,7 @@ module FunctionJson =
         Some ((regName, typeStr))
       | None -> Some ((regName, "Unknown"))
 
-    platform.ReturnSlotRegisters
+    (platform.ReturnSlotRegisters @ platform.FloatReturnSlotRegisters)
     |> List.choose returnRegTypeStr
     |> Map.ofList
 

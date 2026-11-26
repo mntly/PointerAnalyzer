@@ -67,7 +67,10 @@ output/helloword-x86_32-i586-uclibc-O0/analysisConfig.json
 The default JSON result stores only inferred type names such as `Address`,
 `Value`, `Conflict`, and `Unknown`; it does not include TypeIds.
 `analysisConfig.json` stores the analyzed platform's word size and whether
-function-summary application was enabled.
+function-summary application was enabled. On ELF x86-32, integer return slots
+remain `EAX` and `EDX`. `FloatReturnSlotRegisters` separately lists `ST0A` and
+`ST0B`, B2R2's SSA components of the x87 `ST0` return register. These components
+are included in `ReturnReg` and summaries and are classified as `Value`.
 
 ### Track analysis time
 

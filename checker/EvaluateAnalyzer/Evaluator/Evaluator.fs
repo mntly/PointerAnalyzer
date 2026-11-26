@@ -70,6 +70,7 @@ let run options =
   let inferred =
     ParseJSON.loadInferred
       config.ReturnSlotRegisters
+      config.FloatReturnSlotRegisters
       options.InferredJsonPath
 
   (* Convert RawGT into ABI-specific low-level GT *)
@@ -91,7 +92,8 @@ let run options =
     if options.FalsePositiveDebug then
       options.InferredJsonPath
       |> provenancePath
-      |> ParseJSON.loadProvenance config.ReturnSlotRegisters
+      |> ParseJSON.loadProvenance
+        (config.ReturnSlotRegisters @ config.FloatReturnSlotRegisters)
       |> fun provenance -> FalsePositiveDebug.toText provenance elements
       |> Some
     else

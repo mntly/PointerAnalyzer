@@ -66,6 +66,7 @@ type FunctionKey = { Address: string; Name: string }
 type RawGTType =
   | RawAddress
   | RawValue
+  | RawFloatingPoint
   | RawUnknown
   | RawStructure of RawGTField list
 
@@ -90,7 +91,8 @@ type RawGTElement = { Size: int; Type: RawGTType }
 type AnalysisConfig =
   { Platform: string
     WordSize: int
-    ReturnSlotRegisters: string list }
+    ReturnSlotRegisters: string list
+    FloatReturnSlotRegisters: string list }
 
 /// <summary>
 /// Source-level(raw) ground-truth function signature before ABI conversion.
@@ -101,11 +103,11 @@ type RawGTFunction =
     Return: RawGTElement list }
 
 /// <summary>
-/// Indicates whether corresponding element is field of structure or not after
-/// ABI conversion.
+/// Distinguishes scalar, floating-point return, and structure ABI elements.
 /// </summary>
 type GTElementKind =
   | NormalElement
+  | FloatingPointElement
   | StructureElement
 
 /// <summary>
@@ -161,7 +163,9 @@ type GTFunction =
 type InferredFunction =
   { Function: FunctionKey
     Args: Map<int, EvalType>
-    Return: EvalType list }
+    /// Integer return slots followed by floating-point register components.
+    Return: EvalType list
+    IntegerReturnSlotCount: int }
 
 /// <summary>
 /// Represents the number of slots in GT function signature and inferred

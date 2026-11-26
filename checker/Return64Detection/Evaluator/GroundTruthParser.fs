@@ -48,6 +48,9 @@ let private classifyReturn
     | ConvertedTypes.StructureElement ->
       (* In x86-32, always the address of struture pointer is returned *)
       Return32
+    | ConvertedTypes.FloatingPointElement ->
+      (* x87 returns are not integer EDX:EAX returns. *)
+      Return32
     | ConvertedTypes.NormalElement ->
       if entry.Size = wordSize * 2 && entry.OccupiedSlotCount = 2 then
         Return64

@@ -33,6 +33,30 @@ let private returnRegisters = [ eax ]
 /// Ordered machine-word registers that may form an integer return value.
 let private returnSlotRegisters = [ eax; edx ]
 
+/// B2R2 represents the 80-bit ST0 as two SSA register components.
+let private floatReturnSlotRegisters =
+  [ regId Intel.Register.ST0A; regId Intel.Register.ST0B ]
+
+let private x87ValueRegisters =
+  [ Intel.Register.ST0A
+    Intel.Register.ST0B
+    Intel.Register.ST1A
+    Intel.Register.ST1B
+    Intel.Register.ST2A
+    Intel.Register.ST2B
+    Intel.Register.ST3A
+    Intel.Register.ST3B
+    Intel.Register.ST4A
+    Intel.Register.ST4B
+    Intel.Register.ST5A
+    Intel.Register.ST5B
+    Intel.Register.ST6A
+    Intel.Register.ST6B
+    Intel.Register.ST7A
+    Intel.Register.ST7B ]
+  |> List.map regId
+  |> Set.ofList
+
 let private callerSavedRegisters = Set.ofList [ eax; ecx; edx ]
 
 let private calleeSavedRegisters = Set.ofList [ ebx; ebp; esi; edi ]
@@ -45,7 +69,8 @@ let private stackPointer = esp
 let private trivialAddressRegisters = Set.ofList [ stackPointer ]
 
 let private trivialValueRegisters =
-  Set.ofList
+  Set.union x87ValueRegisters
+  <| Set.ofList
     [ regId Intel.Register.DF
       regId Intel.Register.IF
       regId Intel.Register.TF
@@ -187,6 +212,7 @@ let create () =
     ArgumentRegisters = argumentRegisters
     ReturnRegisters = returnRegisters
     ReturnSlotRegisters = returnSlotRegisters
+    FloatReturnSlotRegisters = floatReturnSlotRegisters
     CallerSavedRegisters = callerSavedRegisters
     CalleeSavedRegisters = calleeSavedRegisters
     RegisterName = registerName

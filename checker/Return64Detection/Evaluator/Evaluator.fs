@@ -42,7 +42,8 @@ let run options =
   let config: EvaluateAnalyzer.Evaluator.Types.AnalysisConfig =
     { Platform = detection.Platform
       WordSize = detection.WordSize
-      ReturnSlotRegisters = [ "EAX"; "EDX" ] }
+      ReturnSlotRegisters = [ "EAX"; "EDX" ]
+      FloatReturnSlotRegisters = [ "ST0A"; "ST0B" ] }
 
   (* Parse source-level GT and convert it to the target ABI representation. *)
   let rawGroundTruth =

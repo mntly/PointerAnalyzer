@@ -125,6 +125,7 @@ REFERENCE_ATTRIBUTES = {
 }
 # Tags needed to handle as integer value
 INTEGER_ATTRIBUTES = {
+    "DW_AT_encoding",
     "DW_AT_byte_size",
     "DW_AT_low_pc",
     "DW_AT_data_member_location",

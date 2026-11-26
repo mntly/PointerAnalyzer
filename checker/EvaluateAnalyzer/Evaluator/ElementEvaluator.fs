@@ -146,7 +146,8 @@ let private argResults fn gtArgs inferredArgs =
     (* Construct result DS for calculating metric *)
     let currentResults, currentCoverages =
       match gt.Kind with
-      | NormalElement ->
+      | NormalElement
+      | FloatingPointElement ->
         [ normalArgEvalResult slotCursor fn paramIdx gt inferredArgs ], []
       | StructureElement ->
         let results, coverage =
@@ -255,13 +256,20 @@ let private structureReturnResults
 
 /// Evaluate each return value in function signature.
 /// If inferred return value was missing, assume its type as Unknown.
-let private returnResults fn gtReturns inferredReturns =
+let private returnResults fn gtReturns (inferred: InferredFunction) =
+  let inferredReturns =
+    inferred.Return |> List.truncate inferred.IntegerReturnSlotCount
   let evaluateReturn
     (slotCursor, results, coverages)
     (returnIndex, gt: GTElement)
     =
     let currentResults, currentCoverages =
       match gt.Kind with
+      | FloatingPointElement ->
+        let result =
+          normalReturnResult
+            inferred.IntegerReturnSlotCount fn returnIndex gt inferred.Return
+        [ result ], []
       | NormalElement ->
         [ normalReturnResult
             slotCursor
@@ -376,7 +384,8 @@ let private argumentLayout (gt: GTFunction) =
   let folder (cursor, normIdx, structIdxGroup) (element: GTElement) =
     let normIdx, structIdxGroup =
       match element.Kind with
-      | NormalElement ->
+      | NormalElement
+      | FloatingPointElement ->
         (* Add all slot index if current element is not structure *)
         let normIdx =
           element.Slots
@@ -479,11 +488,17 @@ let evaluate
             logState
 
         (* Log returns that exceed the ABI slots published by the analyzer. *)
-        let requiredReturnSlots =
-          gt.Return |> List.sumBy (fun ret -> ret.OccupiedSlotCount)
-
+        let integerSlots, floatSlots =
+          gt.Return
+          |> List.fold (fun (integerSlots, floatSlots) ret ->
+            match ret.Kind with
+            | FloatingPointElement ->
+              integerSlots, floatSlots + ret.OccupiedSlotCount
+            | _ -> integerSlots + ret.OccupiedSlotCount, floatSlots) (0, 0)
         let hasLargeReturn =
-          requiredReturnSlots > List.length inferred.Return
+          integerSlots > inferred.IntegerReturnSlotCount
+          || floatSlots > List.length inferred.Return
+                          - inferred.IntegerReturnSlotCount
 
         let logState =
           if hasLargeReturn then
@@ -502,7 +517,7 @@ let evaluate
             argResults fn gt.Args inferred.Args
 
           let returnElementResults, returnCoverages =
-            returnResults fn gt.Return inferred.Return
+            returnResults fn gt.Return inferred
 
           let elementResults = argElementResults @ returnElementResults
           let structureCoverages = argCoverages @ returnCoverages
@@ -533,7 +548,8 @@ let evaluate
 let countValidGTElements (gtMap: Map<string, GTFunction>) =
   let countElement (element: GTElement) =
     match element.Kind with
-    | NormalElement -> 1
+    | NormalElement
+    | FloatingPointElement -> 1
     | StructureElement -> List.length element.Slots
 
   gtMap

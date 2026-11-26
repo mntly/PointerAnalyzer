@@ -11,6 +11,7 @@ ADDRESS = "Address"
 VALUE = "Value"
 UNKNOWN = "Unknown"
 STRUCTURE = "Structure"
+FLOATING_POINT = "FloatingPoint"
 
 # Type tags of DWARF
 ADDR_TAGS = [
@@ -294,7 +295,14 @@ def resolve_type(die, seen=None, context=None, path=None):
                 die=die,
                 path=next_path,
             )
-        return type_info(size, VALUE), logs
+        encoding = attr(die, "DW_AT_encoding")
+        is_float_return = (
+            tag == "DW_TAG_base_type"
+            and (context or {}).get("Target") == "Return Value"
+            and encoding is not None
+            and encoding.value == 0x04  # DW_ATE_float (not complex/decimal)
+        )
+        return type_info(size, FLOATING_POINT if is_float_return else VALUE), logs
 
     if tag in RECURSIVE_TAGS:
         resolved, logs = resolve_type(

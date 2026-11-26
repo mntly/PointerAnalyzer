@@ -133,7 +133,8 @@ module FunctionSummaryBuilder =
     let outputRegisters =
       Set.union
         platform.CallerSavedRegisters
-        (Set.ofList platform.ReturnRegisters)
+        (Set.ofList
+          (platform.ReturnRegisters @ platform.FloatReturnSlotRegisters))
 
     let groupedOutputTypeIds =
       result.LeafStates

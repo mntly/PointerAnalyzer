@@ -9,7 +9,8 @@ let private wordSlotCount wordSize byteSize =
 let private evalTypeOfRaw =
   function
   | RawAddress -> Address
-  | RawValue -> Value
+  | RawValue
+  | RawFloatingPoint -> Value
   | RawUnknown -> Unknown
   | RawStructure _ -> Value
 
@@ -153,6 +154,17 @@ let private convertArgument wordSize (raw: RawGTElement) : GTElement =
 let private convertReturn wordSize (raw: RawGTElement) : GTElement =
   match raw.Type with
   | RawStructure _ -> structureReturn wordSize raw
+  | RawFloatingPoint ->
+    (* Scalar float/double/80-bit long double use ST0, not integer slots.
+       IEEE binary128 needs a separate ABI memory-return implementation. *)
+    let typ = if List.contains raw.Size [ 4; 8; 10; 12 ] then Value else Unknown
+    { Size = raw.Size
+      Type = typ
+      Kind = FloatingPointElement
+      OccupiedSlotCount = 2
+      Slots =
+        [ { Index = 0; Size = 8; Type = typ; Path = "ST0A" }
+          { Index = 1; Size = 2; Type = typ; Path = "ST0B" } ] }
   | _ -> normalElement wordSize raw
 
 /// Convert RawGT function signature to x86-32 specific low-level GT.

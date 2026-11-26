@@ -103,9 +103,11 @@ type Platform =
     /// Registers used as function return value
     ReturnRegisters: RegisterID list
 
-    /// The all registers that may used as return value. For example, EDX for
-    /// representing higher bit of 64 bit return value at x86-32
+    /// Ordered integer return slots, including the high word of wide returns.
     ReturnSlotRegisters: RegisterID list
+
+    /// SSA register components of the floating-point return location.
+    FloatReturnSlotRegisters: RegisterID list
 
     /// CallerSaved Registers
     CallerSavedRegisters: Set<RegisterID>

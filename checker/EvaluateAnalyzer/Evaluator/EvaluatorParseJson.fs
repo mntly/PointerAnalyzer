@@ -39,6 +39,7 @@ let rec private readRawGTType (element: JsonElement) =
   match typeName with
   | "address" -> RawAddress
   | "value" -> RawValue
+  | "floatingpoint" -> RawFloatingPoint
   | "structure" ->
     let fields =
       element.GetProperty("Fields").EnumerateArray ()
@@ -148,6 +149,7 @@ let loadAnalysisConfig path : AnalysisConfig =
   use doc = JsonDocument.Parse (File.ReadAllText path)
   let platform = doc.RootElement.GetProperty("Platform").GetString ()
   let wordSize = doc.RootElement.GetProperty("WordSize").GetInt32 ()
+
   let returnSlotRegisters =
     doc.RootElement.GetProperty("ReturnSlotRegisters").EnumerateArray ()
     |> Seq.map (fun element -> element.GetString ())
@@ -161,11 +163,22 @@ let loadAnalysisConfig path : AnalysisConfig =
 
   { Platform = platform
     WordSize = wordSize
-    ReturnSlotRegisters = returnSlotRegisters }
+    ReturnSlotRegisters = returnSlotRegisters
+    FloatReturnSlotRegisters =
+      match doc.RootElement.TryGetProperty "FloatReturnSlotRegisters" with
+      | true, registers ->
+        registers.EnumerateArray ()
+        |> Seq.map (fun entry -> entry.GetString ())
+        |> Seq.toList
+      | false, _ -> [] }
 
 /// Parsing inferred result and construct InferredFunction Map.
 /// The address is used as Key of InferredFunction Map.
-let loadInferred returnSlotRegisters path : Map<string, InferredFunction> =
+let loadInferred
+  returnSlotRegisters
+  floatReturnSlotRegisters
+  path
+  : Map<string, InferredFunction> =
   (* Check inferred json file exists *)
   if not (File.Exists path) then
     failwithf "inferred result JSON does not exist: %s" path
@@ -188,13 +201,16 @@ let loadInferred returnSlotRegisters path : Map<string, InferredFunction> =
 
     (* Extract inferred type of return value *)
     let retRegElem = body.GetProperty "ReturnReg"
-    let returns = readReturnReg returnSlotRegisters retRegElem
+
+    let returns =
+      readReturnReg (returnSlotRegisters @ floatReturnSlotRegisters) retRegElem
 
     (* Construct inferred function signature *)
     let inferredFunction: InferredFunction =
       { Function = { Address = address; Name = name }
         Args = args
-        Return = returns }
+        Return = returns
+        IntegerReturnSlotCount = List.length returnSlotRegisters }
 
     address, inferredFunction)
   |> Map.ofSeq

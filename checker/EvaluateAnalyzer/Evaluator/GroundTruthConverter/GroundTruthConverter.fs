@@ -45,6 +45,7 @@ let private evalTypeToString =
 let private sourceTypeToString =
   function
   | NormalElement -> "Normal"
+  | FloatingPointElement -> "FloatingPoint"
   | StructureElement -> "Structure"
 
 let private normalizePlatform (platform: string) =
