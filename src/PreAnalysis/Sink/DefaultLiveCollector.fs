@@ -6,11 +6,14 @@ open PointerAnalyzer.PreAnalysis.VariableCollector
 
 /// Check whether given variable should be handled as live by default.
 let private isDefaultLive platform variable =
-  isStackVariable variable
+  (* Possible function argument or return value *)
+  (* These SSA variables are determined their liveness during main analysis *)
+  PhiPolicy.shouldDefer platform variable
+  (* Other trivial types *)
   || platform.IsTrivialAddress variable
   || platform.IsTrivialValue variable
 
-/// Collect SSA variables are live as default.
+/// Collect ABI candidates and trivial variables for ordinary type tracking.
 let collect platform (cfg: SSACFG) =
   cfg.Vertices
   |> Seq.collect (fun block ->

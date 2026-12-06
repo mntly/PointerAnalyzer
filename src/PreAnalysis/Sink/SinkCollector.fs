@@ -1,25 +1,19 @@
 module PointerAnalyzer.PreAnalysis.Sink.SinkCollector
 
 open PointerAnalyzer.Frontend.ProgramDFA
-open PointerAnalyzer.Platform.PlatformTypes
+open PointerAnalyzer.PreAnalysis.VariableCollector
+open B2R2.BinIR.SSA
 
-/// Collect sink SSA variables from leaf blocks and callsites.
-let collect
-  platform
-  (functions: Map<B2R2.Addr, FunctionDFAResult>)
-  (function_: FunctionDFAResult)
-  =
-  let cfg = function_.CFG
+/// Only explicit non-PHI operands establish ordinary liveness.
+let collect (function_: FunctionDFAResult) =
+  let stmts =
+    function_.CFG.Vertices
+    |> Seq.collect (fun block -> block.VData.Internals.Statements)
 
-  (* Live SSA Variables at leaf nodes *)
-  let leafLive = LeafSinkCollector.collect cfg
-
-  (* SSA Variables used for function arguments also live *)
-  (* Jump target is also marked as live *)
-  let cfLive = CallSiteSinkCollector.collect platform functions function_
-
-  (* Other live SSA variabes in Use Edge *)
-  let edges = function_.DFAResult.Edges
-  let usedSet = edges.Uses.Keys |> Set.ofSeq
-
-  Set.union leafLive cfLive |> Set.union usedSet
+  stmts
+  |> Seq.map (fun (_, stmt) ->
+    match stmt with
+    | Phi _ -> Set.empty
+    | ExternalCall (callee, _, _) -> variablesInExpr callee
+    | _ -> usedVariablesInStmt stmt)
+  |> Set.unionMany

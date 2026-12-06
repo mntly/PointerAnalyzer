@@ -85,6 +85,15 @@ module FunctionSummaryBuilder =
     excludedParameters
     (result: AnalysisResult)
     =
+    // PHI evaluation may allocate an incoming ID without consuming its value.
+    let consumed id =
+      not (Set.contains id result.FinalState.PhiTracking.PhiIds)
+      || Set.contains id result.FinalState.PhiTracking.Demanded
+    let detectedRegParams =
+      detectedRegParams |> List.filter (fun (_, variable) ->
+        result.FinalState.Types.TypeIndicators |> Map.tryFind variable
+        |> Option.map consumed |> Option.defaultValue true)
+
     (* Mapping predefined regparm registers and argument idx *)
     let platformRegParamIndices =
       platform.RegParams
@@ -107,8 +116,8 @@ module FunctionSummaryBuilder =
     (* If given variable is a normal parameter, retrieve its shifted index. *)
     let filterParams (reg, tid: TypeId) =
       match platform.TryParameterIndex reg with
-      | Some paramIdx -> Some (regParamSpan + paramIdx, reg, tid)
-      | None -> None
+      | Some paramIdx when consumed tid -> Some (regParamSpan + paramIdx, reg, tid)
+      | _ -> None
 
     let typeIndSeq = result.FinalState.Types.TypeIndicators |> Map.toSeq
 

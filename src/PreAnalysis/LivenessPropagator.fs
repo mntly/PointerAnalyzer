@@ -1,29 +1,18 @@
 module PointerAnalyzer.PreAnalysis.LivenessPropagator
 
-open B2R2.BinIR.SSA
-open PointerAnalyzer.Frontend.FunctionDFA
-open PointerAnalyzer.PreAnalysis.VariableCollector
 open B2R2.MiddleEnd.DataFlow
+open PointerAnalyzer.PreAnalysis.VariableCollector
 
-/// Check Def-Use chain and backpropagate the liveness starting from sink live
-/// registers.
+/// Follow definitions backwards from non-PHI uses. Live PHI results make
+/// their sources live; independently live sources never make a result live.
 let propagate (edges: SSAEdges) sinks =
-  let rec loop live =
-    let next =
-      live
-      |> Seq.fold
-        (fun acc variable ->
-          match edges.Defs.TryGetValue variable with
-          | true, definition ->
-            (*
-              The operands used for defining live register are also live SSA
-              variables
-            *)
-            Set.union acc (usedVariablesInStmt definition)
-          | false, _ -> acc)
-        live
-
-    (* Iterate until fixed-point *)
-    if next = live then next else loop next
-
-  loop sinks
+  let rec loop pending live =
+    match pending with
+    | [] -> live
+    | variable :: rest ->
+      match edges.Defs.TryGetValue variable with
+      | true, definition ->
+        let added = Set.difference (usedVariablesInStmt definition) live
+        loop (Set.toList added @ rest) (Set.union live added)
+      | false, _ -> loop rest live
+  loop (Set.toList sinks) sinks

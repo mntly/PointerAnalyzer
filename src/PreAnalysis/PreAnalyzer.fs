@@ -5,30 +5,28 @@ open PointerAnalyzer.PreAnalysis.PreAnalysisTypes
 open PointerAnalyzer.PreAnalysis.Sink
 
 /// Extract live SSA variables of one function.
-let private analyzeFunction platform functions (function_: FunctionDFAResult) =
+let analyzeFunction platform (function_: FunctionDFAResult) =
   let cfg = function_.CFG
 
-  (* Collect Sink Live SSA Variables. *)
-  let sinks = SinkCollector.collect platform functions function_
-
-  (* Backpropagate liveness from sink registers *)
-  let propagatedLive =
+  let sinks = SinkCollector.collect function_
+  let liveVariables =
     LivenessPropagator.propagate function_.DFAResult.Edges sinks
-
-  (*
-    Extract SSA variables handled as default live SSA variables.
-    Current, the StackVar and SSA variables with trivial type is handled as
-    default SSA variables.
-  *)
-  let defaultLive = DefaultLiveCollector.collect platform cfg
-
-  (* Merge all live variables to construct live variables of given function *)
-  let liveVariables = Set.union propagatedLive defaultLive
+  let trackedVariables =
+    Set.union liveVariables (DefaultLiveCollector.collect platform cfg)
+  let hasPhis =
+    cfg.Vertices |> Seq.exists (fun block ->
+      block.VData.Internals.Statements |> Array.exists (fun (_, stmt) ->
+        match stmt with
+        | B2R2.BinIR.SSA.Phi (variable, _) ->
+          VariableCollector.isNonMemoryVariable variable
+        | _ -> false))
 
   (* Extract registers used as regparm which are used but not defined *)
   let detectedRegParams = RegParamDetector.detect platform function_
 
   { LiveVariables = liveVariables
+    TrackedVariables = trackedVariables
+    HasPhis = hasPhis
     DetectedRegParams = detectedRegParams }
 
 /// Extract live SSA variables of each function.
@@ -40,7 +38,7 @@ let analyze (program: ProgramDFAResult) =
     program.Functions
     |> Map.map (fun _ function_ ->
       { FunctionDFA = function_
-        PreAnalysis = analyzeFunction platform program.Functions function_ })
+        PreAnalysis = analyzeFunction platform function_ })
 
   { Binary = program.Binary
     Functions = functions

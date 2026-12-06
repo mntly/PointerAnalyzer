@@ -100,6 +100,10 @@ type Platform =
     /// Registers used as function argument ordered by argument order
     ArgumentRegisters: RegisterID list
 
+    /// Conservative ABI candidate predicate without a concrete call frame.
+    /// Actual argument positions are resolved by TryCallArgumentIndex later.
+    MayBeCallArgument: Variable -> bool
+
     /// Registers used as function return value
     ReturnRegisters: RegisterID list
 
@@ -163,3 +167,22 @@ type Platform =
     /// Transform the idxof return registers of given SSA variable
     TryReturnIndex: Variable -> int option
   }
+
+/// Platform-owned classification used by both pre- and main analysis.
+module PhiPolicy =
+  let isPossibleReturn (platform: Platform) (variable: Variable) =
+    match variable.Kind with
+    | RegVar (_, registerId, _) ->
+      List.contains registerId platform.ReturnRegisters
+      || List.contains registerId platform.ReturnSlotRegisters
+      || List.contains registerId platform.FloatReturnSlotRegisters
+    | _ -> false
+
+  (*
+    The SSA variables used as function argument or return value should mark as
+    live register that PHI instruction is valid. `shouldDefer` only check the
+    type of SSA variables, and during main analysis, the concrete SSA variable
+    id will be checked.
+  *)
+  let shouldDefer platform variable =
+    platform.MayBeCallArgument variable || isPossibleReturn platform variable

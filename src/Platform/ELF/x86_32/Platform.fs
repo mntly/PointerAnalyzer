@@ -210,6 +210,13 @@ let create () =
     StackPointer = stackPointer
     RegParams = regParams
     ArgumentRegisters = argumentRegisters
+    MayBeCallArgument = fun variable ->
+      match variable.Kind with
+      | StackVar (_, offset) -> offset % wordSize = 0
+      | RegVar (_, registerId, _) ->
+        List.contains registerId argumentRegisters
+        || List.contains registerId regParams
+      | _ -> false
     ReturnRegisters = returnRegisters
     ReturnSlotRegisters = returnSlotRegisters
     FloatReturnSlotRegisters = floatReturnSlotRegisters

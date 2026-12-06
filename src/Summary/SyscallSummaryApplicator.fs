@@ -15,6 +15,7 @@ type SyscallSummaryApplicatorModule (platform: Platform) =
   let stateDom = AnalysisStateDomain.createDefault platform
 
   let addExpectedType annotation expectedType typeId state =
+    let state = stateDom.demandPhi [typeId] state
     match expectedType with
     | SyscallAddress ->
       stateDom.addAddressWithAnnotation annotation typeId state

@@ -55,15 +55,21 @@ type AnalyzerModule
   new (platform: Platform, config: StmtEvalConfig) =
     AnalyzerModule (platform, 0, config)
 
-  member __.InitialState =
-    match config.InitialStackPointer with
-    | Some stackPointer ->
-      stateDom.initializeStackPointer stackPointer stateDom.bot
-    | None -> stateDom.bot
+  member _.InitialState =
+    let state =
+      match config.InitialStackPointer with
+      | Some stackPointer ->
+        stateDom.initializeStackPointer stackPointer stateDom.bot
+      | None -> stateDom.bot
+
+    { state with
+        PhiTracking =
+          { state.PhiTracking with
+              Enabled = config.HasPhis } }
 
   /// Analyze one block. Transfer the statements in given block and collect
   /// type constraints.
-  member private _.runBlock state (block: IVertex<SSABasicBlock>) =
+  member private _.runBlock state (block: IVertex<SSABasicBlock>) isReturn =
     (* Get ReturnStatus of given block *)
     (* ReturnStatus is used for detecting `ret` of FunctionAbstraction *)
     let context =
@@ -85,7 +91,34 @@ type AnalyzerModule
       else
         [ { Target = Next; State = state } ]
 
-    runBlockInner 0 state
+    let results = runBlockInner 0 state
+
+    if not isReturn then
+      results
+    else
+      (*
+        If current block is Return, mark the SSA variables possibly used as
+        return value as live SSA variable. The PHI instruction generating these
+        SSA variables becomes valid PHI instruction generating live SSA
+        variables.
+      *)
+      let returns =
+        Set.ofList (
+          platform.ReturnRegisters
+          @ platform.ReturnSlotRegisters
+          @ platform.FloatReturnSlotRegisters
+        )
+
+      results
+      |> List.map (fun result ->
+        let ids =
+          result.State.CurrentRegisters
+          |> Map.toSeq
+          |> Seq.choose (fun (regId, id) ->
+            if Set.contains regId returns then Some id else None)
+
+        { result with
+            State = stateDom.demandPhi ids result.State })
 
   /// According to next target, resolve the next instruction; jump target,
   /// right next instruction, ...
@@ -189,6 +222,10 @@ type AnalyzerModule
     { RegMap = stateDom.RegMap.join left.RegMap right.RegMap
       Memory = stateDom.AbsMem.join left.Memory right.Memory
       Types = types
+      PhiTracking =
+        PointerAnalyzer.AbsDom.PhiTracking.join
+          left.PhiTracking
+          right.PhiTracking
       CurrentRegisters =
         joinCurrentTypeIds left.CurrentRegisters right.CurrentRegisters
       CurrentRegisterValues =
@@ -221,6 +258,8 @@ type AnalyzerModule
           left.PendingRegisterOutputs
       StackPointer = StackPointerState.join left.StackPointer right.StackPointer }
 
+    |> stateDom.mergePhiDemand Set.empty
+
   /// Analyze given CFG (entire binary) and return AnalysisState
   /// collected TypeConstraint
   member this.analyze (cfg: SSACFG) retAddresses =
@@ -245,6 +284,7 @@ type AnalyzerModule
           let newState =
             { transfer.State with
                 Types = result.State.Types }
+            |> stateDom.mergePhiDemand result.State.PhiTracking.Demanded
 
           (*
             Check given successor has ret instruction when current jmp
@@ -307,7 +347,11 @@ type AnalyzerModule
           Evaluate given block and get next instruction to evalute and
           AnalysisState used for evaluation
         *)
-        let transfers = this.runBlock inputState block
+        let transfers =
+          this.runBlock
+            inputState
+            block
+            (this.IsReturnLeaf cfg retAddresses block)
 
         (* Extract updated TypeState *)
         (* TypeState is managed globally, so it must same among all results *)
@@ -345,6 +389,7 @@ type AnalyzerModule
       let rootStateInput =
         { this.InitialState with
             Types = result.State.Types }
+        |> stateDom.mergePhiDemand result.State.PhiTracking.Demanded
 
       let rootResult = run root rootStateInput result.Visited
 
@@ -362,7 +407,15 @@ type AnalyzerModule
         LeafStates = Map.empty }
 
     let result = Array.fold runRoot initialResult cfg.Roots
-    result.State, result.LeafStates
+    let state = stateDom.mergePhiDemand Set.empty result.State
+
+    let clear (state: AnalysisState) =
+      { state with
+          PhiTracking =
+            { state.PhiTracking with
+                Nodes = Map.empty } }
+
+    clear state, result.LeafStates |> Map.map (fun _ state -> clear state)
 
 module AnalyzerDomain =
   let createWithStart platform startTypeId config =

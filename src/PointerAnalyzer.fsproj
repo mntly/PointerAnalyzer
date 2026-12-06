@@ -25,6 +25,7 @@
     <Compile Include="TypeInference/ResolvedType.fs" />
     
     <Compile Include="Domain/TypeState.fs" />
+    <Compile Include="Domain/PhiTracking.fs" />
     <Compile Include="Domain/AbsMem.fs" />
     <Compile Include="Domain/AnalysisState.fs" />
 

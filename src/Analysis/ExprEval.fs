@@ -58,7 +58,9 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
   /// tracking
   member private _.markAddress annotation typeId state =
     match typeId with
-    | Some typeId -> stateDom.addAddressWithAnnotation annotation typeId state
+    | Some typeId ->
+      stateDom.demandPhi [ typeId ] state
+      |> stateDom.addAddressWithAnnotation annotation typeId
     | None -> state
 
   member private _.allVariablesLive expr =
@@ -76,6 +78,22 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
     let address, addressTypeId, state = this.Eval state addressExpr
     let state = this.markAddress "Store-memory address" addressTypeId state
     let value, valueTypeId, state = this.Eval state valueExpr
+
+    (* Handle B2R2 fails to track SP *)
+    let stackSlot =
+      absVal.tryGetUInt64 address
+      |> Option.bind (fun address ->
+        platform.TryActiveStackSlotOffset state.StackPointer address byteSize)
+
+    let state =
+      if stackSlot.IsSome then
+        (*
+          Storing StackSlot is same as copying value to StackVar. This case is
+          handled similar with the case that PhiTracking handles.
+        *)
+        state
+      else
+        stateDom.demandPhi (Option.toList valueTypeId) state
 
     let storedTypeId, state =
       stateDom.store
@@ -130,6 +148,10 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
     | BinOp (op, _, leftExpr, rightExpr) ->
       let left, leftTypeId, state = this.Eval state leftExpr
       let right, rightTypeId, state = this.Eval state rightExpr
+
+      let state =
+        stateDom.demandPhi (List.choose id [ leftTypeId; rightTypeId ]) state
+
       let value = absVal.binOp op left right
 
       match op with
@@ -169,26 +191,34 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
       failwith "[ExprEval.fs] Store: This must handled by Def(Mem, Store)"
 
     | Cast (kind, regType, innerExpr) ->
-      let value, _, state = this.Eval state innerExpr
+      let value, source, state = this.Eval state innerExpr
+      let state = stateDom.demandPhi (Option.toList source) state
       let result = absVal.cast kind regType value
       let typeId, state = stateDom.freshTypeId state
       // result, Some typeId, stateDom.addValue typeId state
       result, Some typeId, state
 
     | Extract (innerExpr, regType, pos) ->
-      let value, _, state = this.Eval state innerExpr
+      let value, source, state = this.Eval state innerExpr
+      let state = stateDom.demandPhi (Option.toList source) state
       let result = absVal.extract regType pos value
       let typeId, state = stateDom.freshTypeId state
       // result, Some typeId, stateDom.addValue typeId state
       result, Some typeId, state
 
     | RoundCtrl (modeExpr, _, bodyExpr) ->
-      let _, _, state = this.Eval state modeExpr
-      this.Eval state bodyExpr
+      let _, mode, state = this.Eval state modeExpr
+      let value, body, state = this.Eval state bodyExpr
+      let state = stateDom.demandPhi (List.choose id [ mode; body ]) state
+      value, body, state
 
     | RelOp (op, _, leftExpr, rightExpr) ->
       let left, leftTypeId, state = this.Eval state leftExpr
       let right, rightTypeId, state = this.Eval state rightExpr
+
+      let state =
+        stateDom.demandPhi (List.choose id [ leftTypeId; rightTypeId ]) state
+
       let result = absVal.relOp op left right
       let resultTypeId, state = stateDom.freshTypeId state
 
@@ -204,6 +234,7 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
 
     | UnOp (op, _, innerExpr) ->
       let value, innerTypeId, state = this.Eval state innerExpr
+      let state = stateDom.demandPhi (Option.toList innerTypeId) state
 
       let result =
         match op with
@@ -224,6 +255,12 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
       let trueValue, trueTypeId, trueState = this.Eval state trueExpr
       let falseValue, falseTypeId, falseState = this.Eval state falseExpr
       let state = stateDom.join trueState falseState
+
+      let state =
+        stateDom.demandPhi
+          (List.choose id [ conditionTypeId; trueTypeId; falseTypeId ])
+          state
+
       let resultTypeId, state = stateDom.freshTypeId state
 
       let relatedTypeIds =

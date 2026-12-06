@@ -102,6 +102,10 @@ type StmtEvalConfig =
     ConstValue: ConstValue
     ClassifyConstant: BitVector -> ConstantType
     IsLive: Variable -> bool
+    IsTracked: Variable -> bool
+    HasPhis: bool
+    HasSsaUses: Variable -> bool
+    IsCallSite: ProgramPoint -> bool
     StackPointer: RegisterID option
     InitialStackPointer: Addr option
     ApplyCallSummary: ApplyCallSummary
@@ -117,6 +121,10 @@ module StmtEvalConfig =
       ConstValue = fun _ -> None
       ClassifyConstant = fun _ -> UnknownConstant
       IsLive = fun _ -> true
+      IsTracked = fun _ -> true
+      HasPhis = true
+      HasSsaUses = fun _ -> true
+      IsCallSite = fun _ -> false
       StackPointer = None
       InitialStackPointer = None
       ApplyCallSummary = fun _ _ _ _ _ -> None
@@ -170,6 +178,13 @@ module StmtEvalConfig =
       ClassifyConstant = classifyConst
       IsLive = fun variable -> PreAnalysisResult.isLive variable preAnalysis
       // IsLive = fun variable -> true
+      IsTracked =
+        fun variable -> PreAnalysisResult.isTracked variable preAnalysis
+      HasPhis = preAnalysis.HasPhis
+      HasSsaUses = fun variable -> funDFAResult.Edges.Uses.ContainsKey variable
+      IsCallSite =
+        fun point ->
+          functionPreResult.FunctionDFA.Callees.ContainsKey point.Address
       StackPointer = Some sp
       InitialStackPointer = initialStackPointer
       ApplyCallSummary = applyCallee
@@ -189,7 +204,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
     ExprEvalDomain.createWithConfig
       platform
       { ClassifyConstant = config.ClassifyConstant
-        IsLive = config.IsLive }
+        IsLive = config.IsTracked }
 
   new (platform: Platform) = StmtEvalModule (platform, StmtEvalConfig.empty)
 
@@ -224,7 +239,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
     platform.IsTrivialAddress variable || platform.IsTrivialValue variable
 
   member private this.isLive variable =
-    config.IsLive variable || this.isTrivialVariable variable
+    config.IsTracked variable || this.isTrivialVariable variable
 
   member private this.allLive variables = variables |> Seq.forall this.isLive
 
@@ -303,9 +318,22 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
       | Some constant -> absVal.ofBitVector constant
       | None -> evaluatedValue
 
-    state
-    |> this.defReg variable value typeId
-    |> this.updateStackPointerFromConst variable value
+    let state = this.defReg variable value typeId state
+
+    let state =
+      match expr, typeId with
+      | (Var _ | Load _), Some source when
+        config.IsTracked variable || config.HasSsaUses variable
+        ->
+        (*
+          If directly defined such as A := B format, to prevent FPs, use
+          PhiTracking.
+        *)
+        let destination = Map.find variable state.Types.TypeIndicators
+        stateDom.recordPhiCopy destination variable source state
+      | _ -> state
+
+    this.updateStackPointerFromConst variable value state
 
   /// Bind a callee output to the fresh SSA register defined by B2R2's
   /// FunctionAbstraction.
@@ -384,16 +412,62 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
     let valueJoined = List.fold absVal.join absVal.bot values
     let destTypeId, state = stateDom.getOrFreshTypeId variable state
 
+    // Creating a PHI equality is exclusively a main-analysis operation.
     let state =
-      if this.allLive (variable :: Array.toList sourceVariables) then
-        stateDom.addSame (destTypeId :: sourceTypeIds) state
+      if PhiPolicy.shouldDefer platform variable || config.IsLive variable then
+        let state = stateDom.recordPhi destTypeId variable sourceTypeIds state
+
+        if PhiPolicy.shouldDefer platform variable then
+          (* Possible function argument or return value *)
+          (* Later stmt, corresponding SSA variable may be demanded *)
+          state
+        else
+          stateDom.demandPhi [ destTypeId ] state
       else
-        state
+        // IDs allocated solely to inspect an unused PHI are not parameters.
+        let ids = Set.ofList (destTypeId :: sourceTypeIds)
+
+        { state with
+            PhiTracking =
+              { state.PhiTracking with
+                  PhiIds = Set.union ids state.PhiTracking.PhiIds } }
 
     state
     |> stateDom.setRegister variable valueJoined destTypeId
     |> this.updateCurrentStackSlot variable valueJoined destTypeId
     |> this.applyPointerHint variable destTypeId
+
+  /// Mark SSA variables used as arguments as demanded
+  member private _.demandUnknownArguments inputs (state: AnalysisState) =
+    (* No function summary => Assume there exist infinite arguments *)
+    let context: CallSiteStackContext =
+      { StackPointer = state.StackPointer
+        ParameterCount = System.Int32.MaxValue }
+
+    (* Get type id of given arguments *)
+    let explicit, state =
+      inputs
+      |> List.fold
+        (fun (ids, state) variable ->
+          let id, state = stateDom.getOrFreshTypeId variable state
+          id :: ids, state)
+        ([], state)
+
+    (* Filter the registers used as arguments *)
+    let registers =
+      platform.ArgumentRegisters @ platform.RegParams
+      |> List.choose (fun id -> Map.tryFind id state.CurrentRegisters)
+
+    (* Filter the stack slots used as arguments *)
+    let stack =
+      state.CurrentStackSlots
+      |> Map.toSeq
+      |> Seq.choose (fun (offset, id) ->
+        platform.TryCallStackSlotArgumentIndex context offset
+        |> Option.map (fun _ -> id))
+
+    (* Mark SSA variables used as arguments as demanded *)
+    stateDom.demandPhi (Seq.append (explicit @ registers) stack) state
 
   /// Statement evaluation
   member this.Eval
@@ -450,8 +524,8 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
 
       | Phi (variable, sourceIds) ->
         [ { Target = Next
-            // State = this.evalPhi variable sourceIds state } ]
-            State = state } ]
+            State = this.evalPhi variable sourceIds state } ]
+      // State = state } ]
 
       | Jmp (IntraJmp label) ->
         [ { Target = LabelTarget (label, None)
@@ -459,6 +533,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
 
       | Jmp (IntraCJmp (conditionExpr, trueLabel, falseLabel)) ->
         let _, conditionTypeId, state = exprEval.Eval state conditionExpr
+        let state = stateDom.demandPhi (Option.toList conditionTypeId) state
 
         // let state =
         //   match conditionTypeId with
@@ -473,6 +548,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
       | Jmp (InterJmp targetExpr) ->
         let target, targetTypeId, state = exprEval.Eval state targetExpr
         let targetAddr = absVal.tryGetUInt64 target
+        let state = stateDom.demandPhi (Option.toList targetTypeId) state
 
         (* Mark indirect jump target as Address with debug history *)
         let state =
@@ -496,6 +572,17 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
             [ { Target = CallTarget (calleeAddress, returningStatus)
                 State = appliedState } ]
           | None ->
+            (*
+              Function Summary does not exist
+              => Assume all possible arguments as used (demanded)
+            *)
+            let state =
+              if config.IsCallSite programPoint || targetAddr.IsNone then
+                (* Assume None targetAddr as function call *)
+                this.demandUnknownArguments [] state
+              else
+                state
+
             [ { Target = InterTarget (target, None)
                 State = state } ]
 
@@ -503,6 +590,11 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
         let _, conditionTypeId, state = exprEval.Eval state conditionExpr
         let trueTarget, trueTypeId, state = exprEval.Eval state trueExpr
         let falseTarget, falseTypeId, state = exprEval.Eval state falseExpr
+
+        let state =
+          stateDom.demandPhi
+            (List.choose id [ conditionTypeId; trueTypeId; falseTypeId ])
+            state
 
         let state =
           state
@@ -542,6 +634,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
       | ExternalCall (calleeExpr, inputs, outputs) ->
         let calleeValue, calleeTypeId, state = exprEval.Eval state calleeExpr
         let targetAddr = absVal.tryGetUInt64 calleeValue
+        let state = stateDom.demandPhi (Option.toList calleeTypeId) state
 
         let state =
           match calleeTypeId with
@@ -559,7 +652,12 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
           with
           | Some (appliedState, _, _) -> appliedState
           // state
-          | None -> state
+          | None ->
+            (*
+              Function Summary does not exist
+              => Assume all possible arguments as used (demanded)
+            *)
+            this.demandUnknownArguments inputs state
 
         [ { Target = Next; State = state } ]
 
@@ -590,6 +688,42 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
 
         addedConstraints
         |> Set.iter (stateDom.TypeState.constraintToString >> printfn "    %s")
+
+    // Reclamation is needed only when a write may remove a current root.
+    let overwritesPending =
+      if Map.isEmpty state.PhiTracking.Nodes then
+        false
+      else
+        match stmt with
+        | Def (variable, _)
+        | Phi (variable, _) ->
+          match variable.Kind with
+          | RegVar (_, registerId, _) ->
+            Map.tryFind registerId state.CurrentRegisters
+            |> Option.exists (fun id ->
+              Map.containsKey id state.PhiTracking.Nodes)
+          | StackVar (_, offset) ->
+            Map.tryFind offset state.CurrentStackSlots
+            |> Option.exists (fun id ->
+              Map.containsKey id state.PhiTracking.Nodes)
+          | MemVar -> true
+          | _ -> false
+        | _ -> false
+
+    (* Expands reachability based on function argument or return value *)
+    (*
+      After a possible overwrite, remove pending nodes no longer reachable
+      from protected values such as possible function arguments or return
+      values, ...
+    *)
+    let results =
+      if overwritesPending then
+        results
+        |> List.map (fun result ->
+          { result with
+              State = stateDom.reclaimPhi config.HasSsaUses result.State })
+      else
+        results
 
     (* Unset current statement used for tracking to prevent population *)
     results

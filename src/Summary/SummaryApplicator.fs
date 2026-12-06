@@ -18,21 +18,23 @@ type SummaryApplicatorModule (platform: Platform) =
   /// Represent the information got by caller right before moving to callee.
   let callSiteContext (summary: FunctionSummary) (state: AnalysisState) =
     { StackPointer = state.StackPointer
-      ParameterCount = Map.count summary.Parameters }
+      ParameterCount =
+        summary.Parameters |> Map.keys
+        |> Seq.fold (fun span index -> max span (index + 1)) 0 }
 
   /// Connect the same type relationship between arguments and parameters of
   /// specific callee
   let connectVariables annotation getCalleeParamTid variables state =
     let mapSameArgIdx state variable =
-      match
-        getCalleeParamTid variable, stateDom.tryFindTypeId variable state
-      with
-      | Some (calleeTypeId: TypeId), Some callerTypeId ->
+      match getCalleeParamTid variable with
+      | Some (calleeTypeId: TypeId) ->
+        let callerTypeId, state = stateDom.getOrFreshTypeId variable state
+        let state = stateDom.demandPhi [callerTypeId] state
         stateDom.addSameWithAnnotation
           annotation
           [ calleeTypeId; callerTypeId ]
           state
-      | _, _ -> state
+      | None -> state
 
     List.fold mapSameArgIdx state variables
 
@@ -41,6 +43,7 @@ type SummaryApplicatorModule (platform: Platform) =
     let mapSameArgIdx state (argumentIndex, callerTypeId) =
       match getCalleeParamTid argumentIndex with
       | Some (calleeTypeId: TypeId) ->
+        let state = stateDom.demandPhi [callerTypeId] state
         stateDom.addSameWithAnnotation
           "Argument Binding At Call"
           [ calleeTypeId; callerTypeId ]

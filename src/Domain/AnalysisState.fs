@@ -20,6 +20,9 @@ open PointerAnalyzer.AbsDom.TypeState
 /// <see cref="PointerAnalyzer.AbsDom.AbsMem.AbsMem" />.
 /// <c>Types</c> is PointerAnalyzer's
 /// <see cref="PointerAnalyzer.AbsDom.TypeState.TypeState" />.
+/// <c>PhiTracking</c> tracks the relationship of type IDs due to PHI
+/// instruction or Copy instruction to prevent False Positives due to PHI
+/// merging.
 /// <c>CurrentRegisters</c> tracks the type Id of each register.
 /// <c>CurrentRegisterValues</c> tracks the abstract value of each register.
 /// <c>CurrentStackSlots</c> tracks the type Id of each stack slot.
@@ -33,6 +36,7 @@ type AnalysisState =
   { RegMap: RegMap
     Memory: AbsMem
     Types: TypeState
+    PhiTracking: PhiTracking.PhiTrackingState
     CurrentRegisters: Map<RegisterID, TypeId>
     CurrentRegisterValues: Map<RegisterID, AbsVal>
     CurrentStackSlots: Map<int, TypeId>
@@ -74,12 +78,103 @@ type AnalysisStateModule
     { RegMap = regMap.bot
       Memory = memory.bot
       Types = types.bot
+      PhiTracking = PhiTracking.empty
       CurrentRegisters = Map.empty
       CurrentRegisterValues = Map.empty
       CurrentStackSlots = Map.empty
       CurrentStackSlotValues = Map.empty
       PendingRegisterOutputs = Map.empty
       StackPointer = StackPointerState.empty }
+
+  /// Consume a value without retaining dependencies through the operation.
+  member _.demandPhi ids state =
+    let pending, types = PhiTracking.demand ids state.PhiTracking state.Types
+
+    { state with
+        PhiTracking = pending
+        Types = types }
+
+  member _.mergePhiDemand demanded state =
+    let graph =
+      { state.PhiTracking with
+          Demanded = Set.union state.PhiTracking.Demanded demanded }
+
+    let graph, types = PhiTracking.reconcile graph state.Types
+
+    { state with
+        PhiTracking = graph
+        Types = types }
+
+  /// Register the relationship of directly defining such as `A := B` format.
+  /// For `A := B`, type Id of A is `id`, B is `variable`,
+  /// and type Id of B is `sources`.
+  member _.recordPhiCopy id variable source state =
+    let pending, types =
+      PhiTracking.register
+        id
+        (Some variable)
+        [ source ]
+        None
+        None
+        state.PhiTracking
+        state.Types
+
+    { state with
+        PhiTracking = pending
+        Types = types }
+
+  /// This is called only while evaluating an actual PHI statement.
+  member _.recordPhi id variable sources state =
+    let equality = Set.add id (Set.ofSeq sources)
+
+    let pending, types =
+      PhiTracking.register
+        id
+        (Some variable)
+        sources
+        (Some equality)
+        state.Types.CurrentOrigin
+        state.PhiTracking
+        state.Types
+
+    { state with
+        PhiTracking = pending
+        Types = types }
+
+  /// Retain pending nodes reachable through copy/PHI dependencies from current
+  /// argument/return candidates, tracked memory, and SSA variables with uses.
+  /// Discard unreachable nodes without demanding values or activating
+  /// constraints.
+  member _.reclaimPhi hasSsaUses state =
+    if Map.isEmpty state.PhiTracking.Nodes then
+      state
+    else
+      let roots =
+        seq {
+          for KeyValue (regId, id) in state.CurrentRegisters do
+            if
+              List.contains regId platform.ArgumentRegisters
+              || List.contains regId platform.RegParams
+              || List.contains regId platform.ReturnRegisters
+              || List.contains regId platform.ReturnSlotRegisters
+              || List.contains regId platform.FloatReturnSlotRegisters
+            then
+              yield id
+
+          for KeyValue (offset, id) in state.CurrentStackSlots do
+            let slot =
+              { Kind = StackVar (platform.WordSize * 8<rt>, offset)
+                Identifier = 0 }
+
+            if platform.MayBeCallArgument slot then
+              yield id
+          // Retain aliases in existing memory versions conservatively.
+          for KeyValue (_, cell) in state.Memory do
+            yield cell.TypeId
+        }
+
+      { state with
+          PhiTracking = PhiTracking.retain roots hasSsaUses state.PhiTracking }
 
   /// Return new type Id
   member _.freshTypeId state =
@@ -380,10 +475,11 @@ type AnalysisStateModule
           Types = typeState }
 
   /// Join analysis state
-  member _.join left right =
+  member this.join left right =
     { RegMap = regMap.join left.RegMap right.RegMap
       Memory = memory.join left.Memory right.Memory
       Types = types.join left.Types right.Types
+      PhiTracking = PhiTracking.join left.PhiTracking right.PhiTracking
       CurrentRegisters =
         joinCurrentTypeIds left.CurrentRegisters right.CurrentRegisters
       CurrentRegisterValues =
@@ -412,6 +508,7 @@ type AnalysisStateModule
           (fun result registerId typeId -> Map.add registerId typeId result)
           left.PendingRegisterOutputs
       StackPointer = StackPointerState.join left.StackPointer right.StackPointer }
+    |> this.mergePhiDemand Set.empty
 
 module AnalysisStateDomain =
   let createWithProvenance platform startTypeId trackProvenance =
