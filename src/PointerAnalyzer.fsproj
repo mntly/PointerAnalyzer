@@ -51,6 +51,7 @@
     <Compile Include="PreAnalysis/LivenessPropagator.fs" />
     <Compile Include="PreAnalysis/PreAnalyzer.fs" />
 
+    <Compile Include="Analysis/RegParamValidator.fs" />
     <Compile Include="Analysis/ExprEval.fs" />
     <Compile Include="Frontend/ConstantClassifier.fs" />
 

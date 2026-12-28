@@ -10,6 +10,7 @@ open PointerAnalyzer.AbsDom.AbsVal
 open PointerAnalyzer.AbsDom.AnalysisState
 open PointerAnalyzer.AbsDom.TypeConstraint
 open PointerAnalyzer.Analysis.ExprEval
+open PointerAnalyzer.Analysis.RegParamValidator
 open PointerAnalyzer.Frontend.FunctionDFA
 open PointerAnalyzer.PreAnalysis.PreAnalysisTypes
 
@@ -103,6 +104,7 @@ type StmtEvalConfig =
     ClassifyConstant: BitVector -> ConstantType
     IsLive: Variable -> bool
     IsTracked: Variable -> bool
+    RegParamUsage: RegParamUsage option
     HasPhis: bool
     HasSsaUses: Variable -> bool
     IsCallSite: ProgramPoint -> bool
@@ -122,6 +124,7 @@ module StmtEvalConfig =
       ClassifyConstant = fun _ -> UnknownConstant
       IsLive = fun _ -> true
       IsTracked = fun _ -> true
+      RegParamUsage = None
       HasPhis = true
       HasSsaUses = fun _ -> true
       IsCallSite = fun _ -> false
@@ -180,6 +183,7 @@ module StmtEvalConfig =
       // IsLive = fun variable -> true
       IsTracked =
         fun variable -> PreAnalysisResult.isTracked variable preAnalysis
+      RegParamUsage = None
       HasPhis = preAnalysis.HasPhis
       HasSsaUses = fun variable -> funDFAResult.Edges.Uses.ContainsKey variable
       IsCallSite =
@@ -204,6 +208,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
     ExprEvalDomain.createWithConfig
       platform
       { ClassifyConstant = config.ClassifyConstant
+        RegParamUsage = config.RegParamUsage
         IsLive = config.IsTracked }
 
   new (platform: Platform) = StmtEvalModule (platform, StmtEvalConfig.empty)
@@ -438,7 +443,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
     |> this.applyPointerHint variable destTypeId
 
   /// Mark SSA variables used as arguments as demanded
-  member private _.demandUnknownArguments inputs (state: AnalysisState) =
+  member private _.demandUnknownArguments address inputs (state: AnalysisState) =
     (* No function summary => Assume there exist infinite arguments *)
     let context: CallSiteStackContext =
       { StackPointer = state.StackPointer
@@ -467,7 +472,11 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
         |> Option.map (fun _ -> id))
 
     (* Mark SSA variables used as arguments as demanded *)
-    stateDom.demandPhi (Seq.append (explicit @ registers) stack) state
+    let ids = Seq.append (explicit @ registers) stack
+    match config.RegParamUsage with
+    | Some usage -> usage.UnknownArguments address ids
+    | None -> ()
+    stateDom.demandPhi ids state
 
   /// Statement evaluation
   member this.Eval
@@ -524,8 +533,8 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
 
       | Phi (variable, sourceIds) ->
         [ { Target = Next
-            State = this.evalPhi variable sourceIds state } ]
-      // State = state } ]
+            // State = this.evalPhi variable sourceIds state } ]
+            State = state } ]
 
       | Jmp (IntraJmp label) ->
         [ { Target = LabelTarget (label, None)
@@ -579,7 +588,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
             let state =
               if config.IsCallSite programPoint || targetAddr.IsNone then
                 (* Assume None targetAddr as function call *)
-                this.demandUnknownArguments [] state
+                this.demandUnknownArguments programPoint.Address [] state
               else
                 state
 
@@ -657,7 +666,7 @@ type StmtEvalModule (platform: Platform, config: StmtEvalConfig) =
               Function Summary does not exist
               => Assume all possible arguments as used (demanded)
             *)
-            this.demandUnknownArguments inputs state
+            this.demandUnknownArguments programPoint.Address inputs state
 
         [ { Target = Next; State = state } ]
 

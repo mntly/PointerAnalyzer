@@ -8,6 +8,7 @@ open PointerAnalyzer.AbsDom.AbsVal
 open PointerAnalyzer.AbsDom.AnalysisState
 open PointerAnalyzer.AbsDom.TypeIdMap
 open PointerAnalyzer.PreAnalysis.VariableCollector
+open PointerAnalyzer.Analysis.RegParamValidator
 
 /// <summary>
 /// Type of constant value. This is checked by B2R2's
@@ -34,11 +35,13 @@ type ConstantType =
 /// </summary>
 type ExprEvalConfig =
   { ClassifyConstant: BitVector -> ConstantType
+    RegParamUsage: RegParamUsage option
     IsLive: Variable -> bool }
 
 module ExprEvalConfig =
   let empty =
     { ClassifyConstant = fun _ -> ValueConstant
+      RegParamUsage = None
       IsLive = fun _ -> true }
 
 type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
@@ -87,6 +90,9 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
 
     let state =
       if stackSlot.IsSome then
+        match config.RegParamUsage with
+        | Some usage -> usage.StackStore newMemVersion
+        | None -> ()
         (*
           Storing StackSlot is same as copying value to StackVar. This case is
           handled similar with the case that PhiTracking handles.
@@ -174,11 +180,30 @@ type ExprEvalModule (platform: Platform, config: ExprEvalConfig) =
         value, Some resultTypeId, state
       | _ -> value, None, state
 
-    | Load (memoryVariable, _, addressExpr) ->
+    | Load (memoryVariable, size, addressExpr) ->
       (* Memory Load generate trivial address, do not need to check liveness *)
       let address, addressTypeId, state = this.Eval state addressExpr
       let state = this.markAddress "Load-memory address" addressTypeId state
-      stateDom.load memoryVariable.Identifier address state
+
+      let value, id, state =
+        stateDom.load memoryVariable.Identifier address state
+
+      match config.RegParamUsage with
+      | Some usage ->
+        let address = absVal.tryGetUInt64 address
+
+        let slot =
+          address
+          |> Option.bind (fun addr ->
+            platform.TryActiveStackSlotOffset
+              state.StackPointer
+              addr
+              (RegType.toByteWidth size))
+
+        usage.Load address slot id state
+      | None -> ()
+
+      value, id, state
 
     | Store (sourceMemory, _, addressExpr, valueExpr) ->
       // this.EvalStore

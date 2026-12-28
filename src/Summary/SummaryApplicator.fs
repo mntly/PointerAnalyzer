@@ -12,24 +12,33 @@ open PointerAnalyzer.Summary
 /// <summary>
 /// Define how to apply callee summary to caller.
 /// </summary>
-type SummaryApplicatorModule (platform: Platform) =
+type SummaryApplicatorModule (platform: Platform, ?onArgument: TypeId -> unit) =
   let stateDom = AnalysisStateDomain.createDefault platform
 
   /// Represent the information got by caller right before moving to callee.
   let callSiteContext (summary: FunctionSummary) (state: AnalysisState) =
     { StackPointer = state.StackPointer
       ParameterCount =
-        summary.Parameters |> Map.keys
+        summary.Parameters
+        |> Map.keys
         |> Seq.fold (fun span index -> max span (index + 1)) 0 }
 
   /// Connect the same type relationship between arguments and parameters of
   /// specific callee
-  let connectVariables annotation getCalleeParamTid variables state =
+  let connectVariables observe annotation getCalleeParamTid variables state =
     let mapSameArgIdx state variable =
       match getCalleeParamTid variable with
       | Some (calleeTypeId: TypeId) ->
         let callerTypeId, state = stateDom.getOrFreshTypeId variable state
-        let state = stateDom.demandPhi [callerTypeId] state
+
+        (*
+          Mark type ID of SSA variable in caller as `arguments` of
+          `RegParamUsage`.
+        *)
+        Option.iter (fun record -> record callerTypeId) observe
+
+        let state = stateDom.demandPhi [ callerTypeId ] state
+
         stateDom.addSameWithAnnotation
           annotation
           [ calleeTypeId; callerTypeId ]
@@ -43,7 +52,13 @@ type SummaryApplicatorModule (platform: Platform) =
     let mapSameArgIdx state (argumentIndex, callerTypeId) =
       match getCalleeParamTid argumentIndex with
       | Some (calleeTypeId: TypeId) ->
-        let state = stateDom.demandPhi [callerTypeId] state
+        (*
+          Mark type ID of SSA variable in callee as `arguments` of
+          `RegParamUsage`.
+        *)
+        Option.iter (fun record -> record callerTypeId) onArgument
+        let state = stateDom.demandPhi [ callerTypeId ] state
+
         stateDom.addSameWithAnnotation
           "Argument Binding At Call"
           [ calleeTypeId; callerTypeId ]
@@ -141,8 +156,16 @@ type SummaryApplicatorModule (platform: Platform) =
           state
       else
         state
-        |> connectVariables "Argument Binding At Call" inVarType inputs
-        |> connectVariables "Argument Binding At Call" regParamInVarType inputs
+        |> connectVariables
+          onArgument
+          "Argument Binding At Call"
+          inVarType
+          inputs
+        |> connectVariables
+          onArgument
+          "Argument Binding At Call"
+          regParamInVarType
+          inputs
 
     (*
       Connect type between stack var 0 of callee and callee if stack var 0
@@ -176,7 +199,12 @@ type SummaryApplicatorModule (platform: Platform) =
         if List.isEmpty outputs then
           setPendingRegisterOutputs summary state
         else
+          (*
+            RegParam is only applicated to argument, so it is not used on
+            return value binding
+          *)
           connectVariables
+            None
             "Return Value Binding At Call"
             outVarType
             outputs

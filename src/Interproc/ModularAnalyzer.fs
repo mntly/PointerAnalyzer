@@ -8,6 +8,7 @@ open PointerAnalyzer.AbsDom.TypeConstraint
 open PointerAnalyzer.AbsDom.TypeIdMap
 open PointerAnalyzer.AbsDom.TypeState
 open PointerAnalyzer.Analysis.Analyzer
+open PointerAnalyzer.Analysis.RegParamValidator
 open PointerAnalyzer.Analysis.StmtEval
 open PointerAnalyzer.Frontend.ConstantClassifier
 open PointerAnalyzer.Frontend.ProgramDFA
@@ -149,6 +150,14 @@ module ModularAnalyzer =
       (* Recover function to analyze *)
       let functionPreResult = Map.find targetAddr program.Functions
       let func = functionPreResult.FunctionDFA
+      let candidates = functionPreResult.PreAnalysis.DetectedRegParams
+
+      let usage, callApplicator =
+        if List.isEmpty candidates then
+          None, applicator
+        else
+          let usage = RegParamUsage func.RetAddresses
+          Some usage, SummaryApplicatorModule (platform, usage.Argument)
 
       /// If callee is valid, then apply callee summary.
       /// `targetAddr` is used for checking jump target is inlined function by
@@ -184,6 +193,13 @@ module ModularAnalyzer =
 
             match dispatcher with
             | Some dispatcher ->
+              (* syscall instruction *)
+              (*
+                ToDo!
+                  여기서 어떤 syscall인지 알 수 있지 않나? 그걸 기준으로 하는 게 더 정확할 거 같은데? 어떤 syscall인지 모르는 경우에만 쓸 수 없나?
+              *)
+              usage |> Option.iter (fun u -> u.UnknownCall state)
+
               let abstractionOutputs =
                 calleeSum.RegisterOutputs
                 |> Map.toSeq
@@ -199,7 +215,7 @@ module ModularAnalyzer =
               Some (state, callee, returningStatus)
             | None ->
               let state =
-                applicator.apply
+                callApplicator.apply
                   calleeSum
                   b2r2ReturningStatus
                   inputs
@@ -208,11 +224,20 @@ module ModularAnalyzer =
 
               Some (state, callee, b2r2ReturningStatus)
           | None -> None
-        | Some callee, false -> Some (state, callee, UnknownNoRet)
+        | Some callee, false ->
+          (* Unknown function summary *)
+          usage |> Option.iter (fun u -> u.UnknownCall state)
+          Some (state, callee, UnknownNoRet)
         | None, _ -> None
 
       /// Apply a syscall summary through the platform syscall ABI.
       let applySyscallSummary (programPoint: ProgramPoint) state =
+        (*
+          ToDo!
+            여기서 어떤 syscall인지 알 수 있지 않나? 그걸 기준으로 하는 게 더 정확할 거 같은데? 어떤 syscall인지 모르는 경우에만 쓸 수 없나?
+        *)
+        usage |> Option.iter (fun u -> u.UnknownCall state)
+
         func.SyscallSummaries
         |> Map.tryFind programPoint.Address
         |> Option.map (fun summary -> syscallApplicator.apply summary state)
@@ -236,7 +261,7 @@ module ModularAnalyzer =
         AnalyzerDomain.analyzeRawWithStart
           platform
           nextTypeId
-          config
+          { config with RegParamUsage = usage }
           func.CFG
           func.RetAddresses
 
@@ -245,13 +270,27 @@ module ModularAnalyzer =
         |> Option.map (fun dispatcher -> dispatcher.ForwardedParameters)
         |> Option.defaultValue Set.empty
 
+      (*
+        Check the analysis result and detect regparms which is the used but
+        undefined. The non-semantic usage such as StackPilling, Restoring
+        callee-saved register is not handled.
+      *)
+      let regParams =
+        validate
+          platform
+          func
+          usage
+          result.FinalState.Types.TypeIndicators
+          result.LeafStates
+          candidates
+
       (* Store analysis result *)
       let summary =
         FunctionSummaryBuilder.build
           func.Address
           func.Name
           platform
-          functionPreResult.PreAnalysis.DetectedRegParams
+          regParams
           excludedParameters
           result
 
